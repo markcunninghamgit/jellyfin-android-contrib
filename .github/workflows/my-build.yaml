@@ -1,0 +1,69 @@
+name: My / Build
+
+# Personal fork build: on every push to my-build, assemble debug and release
+# APKs (all flavors) and attach them as workflow artifacts. Deliberately does
+# NOT deploy anywhere (no repo.jellyfin.org rsync, no GitHub Release, no
+# store). Release APKs are signed only when the KEYSTORE / KEYSTORE_PASSWORD
+# / KEY_ALIAS / KEY_PASSWORD secrets are present; otherwise they are unsigned
+# (sign afterwards with apksigner if needed). Debug APKs are always installable.
+
+on:
+  push:
+    branches:
+      - my-build
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build
+    runs-on: ubuntu-26.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Setup Java
+        uses: actions/setup-java@de7274f081f381c8f8158605e0321c36c376e2e6 # v6.0.1
+        with:
+          distribution: temurin
+          java-version-file: .tools-versions
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@9c971963bec38e04b3d30dcc455b5382be2fdbfb # v6.3.0
+
+      - name: Decode keystore
+        if: ${{ secrets.KEYSTORE != '' }}
+        run: echo "${{ secrets.KEYSTORE }}" | base64 --decode > keystore.jks
+
+      - name: Assemble APKs
+        env:
+          KEYSTORE_FILE: ${{ github.workspace }}/keystore.jks
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          SIGNING_KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          SIGNING_KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: ./gradlew assembleDebug assembleRelease versionTxt
+
+      - name: Prepare artifacts
+        run: |
+          mkdir -p build/gh-my-build/debug build/gh-my-build/release
+          find app/build/outputs/apk -iname "*-debug.apk" -exec mv "{}" build/gh-my-build/debug/ \;
+          find app/build/outputs/apk -iname "*-release.apk" -exec mv "{}" build/gh-my-build/release/ \;
+          mv app/build/version.txt build/gh-my-build/release/ 2>/dev/null || true
+
+      - name: Upload debug APKs
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: my-build-debug-apks
+          retention-days: 30
+          if-no-files-found: error
+          path: build/gh-my-build/debug/
+
+      - name: Upload release APKs
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: my-build-release-apks
+          retention-days: 30
+          if-no-files-found: error
+          path: build/gh-my-build/release/
