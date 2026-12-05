@@ -33,23 +33,41 @@ jobs:
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@9c971963bec38e04b3d30dcc455b5382be2fdbfb # v6.3.0
 
-      - name: Decode keystore
-        if: ${{ secrets.KEYSTORE != '' }}
-        run: echo "${{ secrets.KEYSTORE }}" | base64 --decode > keystore.jks
+      - name: Decode keystore (only when signing secrets are configured)
+        env:
+          KEYSTORE: ${{ secrets.KEYSTORE }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          # The secrets context is not available in step-level if:
+          # conditionals, so the availability check happens here in the
+          # shell instead. Without all four secrets, keystore.jks is not
+          # created and the release APKs build unsigned (sign them
+          # locally with apksigner, or use the debug APKs).
+          if [ -n "$KEYSTORE" ] && [ -n "$KEYSTORE_PASSWORD" ] && [ -n "$KEY_ALIAS" ] && [ -n "$KEY_PASSWORD" ]; then
+            echo "$KEYSTORE" | base64 --decode > keystore.jks
+            echo "SIGNING_AVAILABLE=true" >> "$GITHUB_ENV"
+          else
+            echo "No signing secrets found; release APKs will be unsigned."
+          fi
 
       - name: Assemble APKs
         env:
-          KEYSTORE_FILE: ${{ github.workspace }}/keystore.jks
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
           SIGNING_KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
           SIGNING_KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
-        run: ./gradlew assembleDebug assembleRelease versionTxt
+        run: |
+          if [ "$SIGNING_AVAILABLE" = "true" ]; then
+            export KEYSTORE_FILE="$PWD/keystore.jks"
+          fi
+          ./gradlew assembleDebug assembleRelease versionTxt
 
       - name: Prepare artifacts
         run: |
           mkdir -p build/gh-my-build/debug build/gh-my-build/release
           find app/build/outputs/apk -iname "*-debug.apk" -exec mv "{}" build/gh-my-build/debug/ \;
-          find app/build/outputs/apk -iname "*-release.apk" -exec mv "{}" build/gh-my-build/release/ \;
+          find app/build/outputs/apk -iname "*-release*.apk" -exec mv "{}" build/gh-my-build/release/ \;
           mv app/build/version.txt build/gh-my-build/release/ 2>/dev/null || true
 
       - name: Upload debug APKs
