@@ -56,6 +56,7 @@ class WebViewFragment : Fragment(), BackPressInterceptor, JellyfinWebChromeClien
     private lateinit var assetsPathHandler: AssetsPathHandler
     private lateinit var jellyfinWebViewClient: JellyfinWebViewClient
     private val nativePlayer: NativePlayer by inject()
+    private val cloudflareAccessManager: CloudflareAccessManager by inject()
     private lateinit var externalPlayer: ExternalPlayer
     private val mediaSegments: MediaSegments by inject()
 
@@ -150,8 +151,13 @@ class WebViewFragment : Fragment(), BackPressInterceptor, JellyfinWebChromeClien
             }
         }
 
-        // Setup WebView
-        webView.initialize()
+        // Setup WebView. When the server sits behind Cloudflare Access, make sure a valid
+        // CF_Authorization session cookie is present before loading the web app, so the
+        // WebView session is authenticated like a regular browser session.
+        lifecycleScope.launch {
+            cloudflareAccessManager.ensureAccessCookie(server.hostname, server.customHeaders)
+            webView.initialize()
+        }
 
         webViewBinding!!.useDifferentServerButton.setOnClickListener {
             webView.removeCallbacks(timeoutRunnable)

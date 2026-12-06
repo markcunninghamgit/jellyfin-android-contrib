@@ -20,6 +20,7 @@ import androidx.media3.extractor.DefaultExtractorsFactory
 import androidx.media3.extractor.ts.TsExtractor
 import androidx.work.WorkManager
 import coil3.ImageLoader
+import coil3.network.okhttp.OkHttpNetworkFetcherFactory
 import io.github.peerless2012.ass.media.AssHandler
 import io.github.peerless2012.ass.media.kt.withAssMkvSupport
 import io.github.peerless2012.ass.media.parser.AssSubtitleParserFactory
@@ -46,6 +47,7 @@ import org.jellyfin.mobile.utils.Constants
 import org.jellyfin.mobile.utils.PermissionRequestHelper
 import org.jellyfin.mobile.utils.extractId
 import org.jellyfin.mobile.utils.isLowRamDevice
+import org.jellyfin.mobile.webapp.CloudflareAccessManager
 import org.jellyfin.mobile.webapp.RemoteVolumeProvider
 import org.jellyfin.mobile.webapp.WebViewFragment
 import org.jellyfin.mobile.webapp.WebappFunctionChannel
@@ -63,8 +65,17 @@ private const val TS_SEARCH_PACKETS = 1800
 
 val applicationModule = module {
     single { AppPreferences(androidApplication()) }
-    single { OkHttpClient() }
-    single { ImageLoader(androidApplication()) }
+    single { ServerHeadersManager() }
+    single { CustomHeadersInterceptor(get()) }
+    single { CloudflareAccessManager(get(), get()) }
+    single { OkHttpClient.Builder().addInterceptor(get<CustomHeadersInterceptor>()).build() }
+    single {
+        ImageLoader(androidApplication()) {
+            components {
+                add(OkHttpNetworkFetcherFactory(get<OkHttpClient>()))
+            }
+        }
+    }
     single { PermissionRequestHelper() }
     single { RemoteVolumeProvider(get()) }
     single(named(PLAYER_EVENT_CHANNEL)) { Channel<PlayerEvent>() }
@@ -72,7 +83,7 @@ val applicationModule = module {
     single { AssHandler(AssRenderType.OVERLAY_OPEN_GL) }
 
     // Controllers
-    single { ApiClientController(get(), get(), get(), get(), get()) }
+    single { ApiClientController(get(), get(), get(), get(), get(), get()) }
 
     // Event handlers and channels
     single { ActivityEventHandler(get()) }
@@ -91,7 +102,7 @@ val applicationModule = module {
     fragment { PlayerFragment() }
 
     // Connection helper
-    single { ConnectionHelper(get(), get()) }
+    single { ConnectionHelper(get(), get(), get()) }
 
     // Media player helpers
     single { MediaSourceResolver(get()) }
@@ -116,6 +127,7 @@ val applicationModule = module {
     single<DataSource.Factory> {
         val context: Context = get()
         val apiClient: ApiClient = get()
+        val serverHeadersManager: ServerHeadersManager = get()
 
         val baseDataSourceFactory = DefaultHttpDataSource.Factory().apply {
             setUserAgent(Util.getUserAgent(context, Constants.APP_INFO_NAME))
@@ -138,7 +150,11 @@ val applicationModule = module {
                     accessToken = apiClient.accessToken,
                 )
 
-                dataSpec.withRequestHeaders(hashMapOf("Authorization" to authorizationHeaderString))
+                val requestHeaders = HashMap<String, String>()
+                requestHeaders.putAll(serverHeadersManager.currentServerHeaders)
+                requestHeaders["Authorization"] = authorizationHeaderString
+
+                dataSpec.withRequestHeaders(requestHeaders)
             } else {
                 dataSpec
             }

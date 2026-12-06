@@ -28,8 +28,8 @@ class MainViewModel(
         }
     }
 
-    suspend fun switchServer(hostname: String) {
-        apiClientController.setupServer(hostname)
+    suspend fun switchServer(hostname: String, customHeaders: Map<String, String> = emptyMap()) {
+        apiClientController.setupServer(hostname, customHeaders)
         refreshServer()
         refreshUser()
     }

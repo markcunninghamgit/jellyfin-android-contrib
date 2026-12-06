@@ -10,6 +10,8 @@ import androidx.room.TypeConverter
 import androidx.room.TypeConverters
 import androidx.room.migration.AutoMigrationSpec
 import androidx.sqlite.db.SupportSQLiteDatabase
+import kotlinx.serialization.builtins.MapSerializer
+import kotlinx.serialization.builtins.serializer
 import kotlinx.serialization.json.Json
 import org.jellyfin.mobile.data.dao.DownloadDao
 import org.jellyfin.mobile.data.dao.ServerDao
@@ -30,11 +32,12 @@ import java.util.UUID
         DownloadEntity::class,
         DownloadFileEntity::class,
     ],
-    version = 5,
+    version = 6,
     autoMigrations = [
         AutoMigration(from = 2, to = 3),
         AutoMigration(from = 3, to = 4, spec = JellyfinDatabase.MigrateV4::class),
         AutoMigration(from = 4, to = 5, spec = JellyfinDatabase.MigrateV5::class),
+        AutoMigration(from = 5, to = 6),
     ],
 )
 @TypeConverters(JellyfinDatabase.Converters::class)
@@ -63,6 +66,20 @@ abstract class JellyfinDatabase : RoomDatabase() {
 
         @TypeConverter
         fun toUri(value: String?): Uri? = value?.let { Uri.parse(it) }
+
+        @TypeConverter
+        fun fromStringMap(map: Map<String, String>?): String = Json.encodeToString(
+            MapSerializer(String.serializer(), String.serializer()),
+            map.orEmpty(),
+        )
+
+        @TypeConverter
+        fun toStringMap(value: String?): Map<String, String> =
+            if (value.isNullOrEmpty()) {
+                emptyMap()
+            } else {
+                Json.decodeFromString(MapSerializer(String.serializer(), String.serializer()), value)
+            }
     }
 
     // Migrations

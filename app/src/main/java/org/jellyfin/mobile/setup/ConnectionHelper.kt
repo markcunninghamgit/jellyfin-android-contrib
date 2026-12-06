@@ -5,7 +5,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.withContext
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import org.jellyfin.mobile.R
+import org.jellyfin.mobile.app.ServerHeadersManager
 import org.jellyfin.mobile.ui.state.CheckUrlState
 import org.jellyfin.sdk.Jellyfin
 import org.jellyfin.sdk.discovery.LocalServerDiscovery
@@ -17,15 +19,34 @@ import timber.log.Timber
 class ConnectionHelper(
     private val context: Context,
     private val jellyfin: Jellyfin,
+    private val serverHeadersManager: ServerHeadersManager,
 ) {
     @Suppress("LongMethod")
-    suspend fun checkServerUrl(enteredUrl: String): CheckUrlState {
+    suspend fun checkServerUrl(enteredUrl: String, customHeaders: Map<String, String> = emptyMap()): CheckUrlState {
         Timber.i("checkServerUrlAndConnection $enteredUrl")
 
         val candidates = withContext(Dispatchers.IO) {
             jellyfin.discovery.getAddressCandidates(enteredUrl)
         }
         Timber.i("Address candidates are $candidates")
+
+        // Make the custom headers available to the entered URL and all candidate hosts during
+        // probing, before the server is persisted. Cleared again once the check finishes.
+        val candidateHosts = buildSet {
+            enteredUrl.toHttpUrlOrNull()?.host?.let(::add)
+            candidates.forEach { candidate -> candidate.toHttpUrlOrNull()?.host?.let(::add) }
+        }
+        serverHeadersManager.setPendingHeaders(candidateHosts, customHeaders)
+
+        try {
+            return probeServerUrl(candidates)
+        } finally {
+            serverHeadersManager.clearPendingHeaders(candidateHosts)
+        }
+    }
+
+    @Suppress("LongMethod")
+    private suspend fun probeServerUrl(candidates: List<String>): CheckUrlState {
 
         // Find servers and classify them into groups.
         // BAD servers are collected in case we need an error message,
