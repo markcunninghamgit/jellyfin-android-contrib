@@ -129,7 +129,8 @@ class CloudflareAccessManager(
         const val CLIENT_SECRET_HEADER = "CF-Access-Client-Secret"
         const val COOKIE_NAME = "CF_Authorization"
         const val JWT_SEGMENTS = 3
-        const val EXPIRY_MARGIN_MS = TimeUnit.MINUTES.toMillis(5)
+        // TimeUnit.MINUTES.toMillis is not a compile-time constant; 5 min in ms.
+        const val EXPIRY_MARGIN_MS = 5 * 60_000L
         val COOKIE_NAME_PREFIX_REGEX = Regex("$COOKIE_NAME=[^;]+")
     }
 }

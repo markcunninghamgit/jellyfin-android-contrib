@@ -70,11 +70,11 @@ val applicationModule = module {
     single { CloudflareAccessManager(get(), get()) }
     single { OkHttpClient.Builder().addInterceptor(get<CustomHeadersInterceptor>()).build() }
     single {
-        ImageLoader(androidApplication()) {
-            components {
+        ImageLoader.Builder(androidApplication())
+            .components {
                 add(OkHttpNetworkFetcherFactory(get<OkHttpClient>()))
             }
-        }
+            .build()
     }
     single { PermissionRequestHelper() }
     single { RemoteVolumeProvider(get()) }

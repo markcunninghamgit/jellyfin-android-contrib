@@ -16,7 +16,10 @@ import java.util.concurrent.ConcurrentHashMap
  */
 class ServerHeadersManager {
     @Volatile
-    private var currentServerAuthority: String? = null
+    private var currentServerHost: String? = null
+
+    @Volatile
+    private var currentServerPort: Int? = null
 
     @Volatile
     var currentServerHeaders: Map<String, String> = emptyMap()
@@ -25,7 +28,11 @@ class ServerHeadersManager {
     private val pendingHostHeaders = ConcurrentHashMap<String, Map<String, String>>()
 
     fun setCurrentServer(serverUrl: String?, headers: Map<String, String>) {
-        currentServerAuthority = serverUrl?.let(Uri::parse)?.authority?.lowercase()
+        val uri = serverUrl?.let(Uri::parse)
+        currentServerHost = uri?.host?.lowercase()
+        // Uri.getPort is -1 when the URL omits the port; null then means
+        // "match any port on this host", mirroring authority semantics.
+        currentServerPort = uri?.port?.takeIf { it > 0 }
         currentServerHeaders = headers
     }
 
@@ -42,10 +49,12 @@ class ServerHeadersManager {
      * Return the custom headers to attach to [url], or an empty map when none apply.
      */
     fun headersFor(url: HttpUrl): Map<String, String> {
-        val currentAuthority = currentServerAuthority
-        if (currentAuthority != null && url.authority() == currentAuthority) return currentServerHeaders
+        val host = currentServerHost
+        if (host != null && url.host.lowercase() == host) {
+            val port = currentServerPort
+            if (port == null || url.port == port) return currentServerHeaders
+        }
 
-        val requestHost = url.host.lowercase()
-        return pendingHostHeaders[requestHost].orEmpty()
+        return pendingHostHeaders[url.host.lowercase()].orEmpty()
     }
 }

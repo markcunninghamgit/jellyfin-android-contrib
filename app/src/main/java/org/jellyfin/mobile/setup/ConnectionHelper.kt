@@ -46,7 +46,7 @@ class ConnectionHelper(
     }
 
     @Suppress("LongMethod")
-    private suspend fun probeServerUrl(candidates: List<String>): CheckUrlState {
+    private suspend fun probeServerUrl(candidates: Collection<String>): CheckUrlState {
 
         // Find servers and classify them into groups.
         // BAD servers are collected in case we need an error message,
