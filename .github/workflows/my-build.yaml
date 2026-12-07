@@ -1,9 +1,20 @@
 name: My / Build
 
 # Personal fork build: on every push to my-build, assemble signed debug and
-# release APKs (all flavors) and publish them as a GitHub Release (plus
-# workflow artifacts). Signing secrets live in the "my-build-env" GitHub
-# environment (branch-restricted to my-build): KEYSTORE (base64 .jks),
+# release APKs (proprietary flavor only - includes native Chromecast/Google
+# Cast support via play-services-cast, which the libre flavor omits) and
+# publish them as a GitHub Release (plus workflow artifacts).
+#
+# The app version is passed explicitly as -Pjellyfin.version=2.7.3-dev
+# (read by buildSrc VersionUtils.getVersionName): without it the fallback
+# 0.0.0-dev.1 would be used, which misrepresents the fork. 2.7.3 is the
+# closest upstream jellyfin-android release to this fork's divergence point
+# (merge-base 1b07b1ce, 2026-11-28: all v2.7.3 fixes are patch-equivalent in
+# the forked master, plus 170 unreleased master commits) - hence the -dev
+# suffix.
+#
+# Signing secrets live in the "my-build-env" GitHub environment
+# (branch-restricted to my-build): KEYSTORE (base64 .jks),
 # KEYSTORE_PASSWORD, KEY_ALIAS, KEY_PASSWORD. The build FAILS if any signing
 # secret is missing - unsigned release APKs are never produced.
 #
@@ -57,7 +68,8 @@ jobs:
           KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: >
-          ./gradlew assembleDebug assembleRelease versionTxt
+          ./gradlew assembleProprietaryDebug assembleProprietaryRelease versionTxt
+          -Pjellyfin.version=2.7.3-dev
           -Pkeystore.file=$PWD/keystore.jks
           -Pkeystore.password=$KEYSTORE_PASSWORD
           -Psigning.key.alias=$KEY_ALIAS
@@ -66,8 +78,8 @@ jobs:
       - name: Prepare artifacts
         run: |
           mkdir -p build/gh-my-build/debug build/gh-my-build/release
-          find app/build/outputs/apk -iname "*-debug.apk" -exec mv "{}" build/gh-my-build/debug/ \;
-          find app/build/outputs/apk -iname "*-release.apk" -exec mv "{}" build/gh-my-build/release/ \;
+          find app/build/outputs/apk/proprietary -iname "*-proprietary-debug.apk" -exec mv "{}" build/gh-my-build/debug/ \;
+          find app/build/outputs/apk/proprietary -iname "*-proprietary-release.apk" -exec mv "{}" build/gh-my-build/release/ \;
           mv app/build/version.txt build/gh-my-build/release/ 2>/dev/null || true
 
       - name: Upload debug APKs (workflow artifact)
