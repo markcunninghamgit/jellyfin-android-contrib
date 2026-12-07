@@ -124,7 +124,13 @@ fun ServerSelection(
         externalError = false
         checkUrlState = CheckUrlState.Pending
         coroutineScope.launch {
-            val headers = customHeaders.filter { (name, _) -> name.isNotBlank() }.toMap()
+            // Sanitize before use: trim whitespace (a stray trailing space in
+            // a header name would otherwise be rejected by okhttp at connect
+            // time) and drop incomplete entries.
+            val headers = customHeaders
+                .map { (name, value) -> name.trim() to value.trim() }
+                .filter { (name, value) -> name.isNotBlank() && value.isNotBlank() }
+                .toMap()
             val state = connectionHelper.checkServerUrl(hostname, headers)
             checkUrlState = state
             if (state is CheckUrlState.Success) {

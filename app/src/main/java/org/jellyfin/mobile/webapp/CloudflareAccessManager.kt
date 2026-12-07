@@ -68,25 +68,28 @@ class CloudflareAccessManager(
             .header(CLIENT_SECRET_HEADER, clientSecret)
             .build()
 
-        // Cloudflare Access answers a valid service token with a redirect carrying the
-        // CF_Authorization cookie, so redirects must not be followed for the exchange.
+        // Cloudflare Access answers a valid service token with a redirect
+        // carrying the CF_Authorization cookie, so redirects must not be
+        // followed for the exchange. Success is the cookie, not the response
+        // status class: the response is the ORIGIN's (a Jellyfin server
+        // answers GET / with 302 -> web/), so a 3xx carrying the cookie is
+        // a successful exchange.
         val exchangeClient = okHttpClient.newBuilder().followRedirects(false).build()
 
         val cookie = try {
             exchangeClient.newCall(request).execute().use { response ->
-                if (!response.isSuccessful) {
-                    Timber.e("Cloudflare Access token exchange failed with HTTP %d", response.code)
-                    return
-                }
-
-                response.headers.values("Set-Cookie")
+                val found = response.headers.values("Set-Cookie")
                     .firstNotNullOfOrNull { header ->
                         COOKIE_NAME_PREFIX_REGEX.find(header)?.value
                     }
+                if (found == null) {
+                    Timber.e("Cloudflare Access token exchange failed with HTTP %d", response.code)
+                }
+                found
             }
         } catch (e: Exception) {
             Timber.e(e, "Cloudflare Access token exchange request failed")
-            return
+            null
         }
 
         if (cookie == null) {
