@@ -19,6 +19,13 @@ data class ServerEntity(
     val hostname: String,
     @ColumnInfo(name = LAST_USED_TIMESTAMP)
     val lastUsedTimestamp: Long,
+    /**
+     * Custom HTTP headers to attach to every request made to this server, e.g. the
+     * `CF-Access-Client-Id` / `CF-Access-Client-Secret` pair used to authenticate against a
+     * Cloudflare Access (Zero Trust) policy placed in front of the server.
+     */
+    @ColumnInfo(name = CUSTOM_HEADERS, defaultValue = "")
+    val customHeaders: Map<String, String> = emptyMap(),
 ) : Parcelable {
     constructor(hostname: String) : this(0, hostname, System.currentTimeMillis())
 
@@ -27,5 +34,6 @@ data class ServerEntity(
         const val ID = "id"
         const val HOSTNAME = "hostname"
         const val LAST_USED_TIMESTAMP = "last_used_timestamp"
+        const val CUSTOM_HEADERS = "custom_headers"
     }
 }

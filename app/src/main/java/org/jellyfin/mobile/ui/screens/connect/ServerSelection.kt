@@ -65,12 +65,14 @@ fun ServerSelection(
     showExternalConnectionError: Boolean,
     apiClientController: ApiClientController = koinInject(),
     connectionHelper: ConnectionHelper = koinInject(),
-    onConnected: suspend (String) -> Unit,
+    onConnected: suspend (String, Map<String, String>) -> Unit,
 ) {
     val coroutineScope = rememberCoroutineScope()
     val keyboardController = LocalSoftwareKeyboardController.current
     var serverSelectionMode by remember { mutableStateOf(ServerSelectionMode.ADDRESS) }
     var hostname by remember { mutableStateOf("") }
+    val customHeaders = remember { mutableStateListOf<Pair<String, String>>() }
+    var showAdvanced by remember { mutableStateOf(false) }
     val serverSuggestions = remember { mutableStateListOf<ServerSuggestion>() }
     var checkUrlState by remember<MutableState<CheckUrlState>> { mutableStateOf(CheckUrlState.Unchecked) }
     var externalError by remember { mutableStateOf(showExternalConnectionError) }
@@ -80,6 +82,9 @@ fun ServerSelection(
         val server = apiClientController.loadSavedServer()
         if (server != null) {
             hostname = server.hostname
+            customHeaders.clear()
+            customHeaders.addAll(server.customHeaders.entries.map { it.key to it.value })
+            showAdvanced = customHeaders.isNotEmpty()
         }
     }
 
@@ -115,10 +120,11 @@ fun ServerSelection(
         externalError = false
         checkUrlState = CheckUrlState.Pending
         coroutineScope.launch {
-            val state = connectionHelper.checkServerUrl(hostname)
+            val headers = customHeaders.filter { (name, _) -> name.isNotBlank() }.toMap()
+            val state = connectionHelper.checkServerUrl(hostname, headers)
             checkUrlState = state
             if (state is CheckUrlState.Success) {
-                onConnected(state.address)
+                onConnected(state.address, headers)
             }
         }
     }
@@ -141,6 +147,9 @@ fun ServerSelection(
                         else -> (checkUrlState as? CheckUrlState.Error)?.message
                     },
                     loading = checkUrlState is CheckUrlState.Pending,
+                    customHeaders = customHeaders,
+                    showAdvanced = showAdvanced,
+                    onToggleAdvanced = { showAdvanced = !showAdvanced },
                     onTextChange = { value ->
                         externalError = false
                         checkUrlState = CheckUrlState.Unchecked
@@ -177,6 +186,9 @@ private fun AddressSelection(
     text: String,
     errorText: String?,
     loading: Boolean,
+    customHeaders: SnapshotStateList<Pair<String, String>>,
+    showAdvanced: Boolean,
+    onToggleAdvanced: () -> Unit,
     onTextChange: (String) -> Unit,
     onDiscoveryClick: () -> Unit,
     onSubmit: () -> Unit,
@@ -189,6 +201,11 @@ private fun AddressSelection(
             onSubmit = onSubmit,
         )
         AnimatedErrorText(errorText = errorText)
+        StyledTextButton(
+            text = stringResource(R.string.advanced_settings),
+            onClick = onToggleAdvanced,
+        )
+        if (showAdvanced) CustomHeadersEditor(customHeaders = customHeaders)
         if (!loading) {
             Spacer(modifier = Modifier.height(12.dp))
             StyledTextButton(
@@ -246,6 +263,50 @@ private fun ServerUrlField(
         ),
         singleLine = true,
     )
+}
+
+@Stable
+@Composable
+private fun CustomHeadersEditor(
+    customHeaders: SnapshotStateList<Pair<String, String>>,
+) {
+    Column {
+        Text(
+            text = stringResource(R.string.custom_http_headers_title),
+            modifier = Modifier.padding(bottom = 4.dp),
+            style = MaterialTheme.typography.subtitle1,
+        )
+        customHeaders.forEachIndexed { index, (name, value) ->
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = { newValue -> customHeaders[index] = newValue to value },
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(end = 4.dp),
+                    label = { Text(text = stringResource(R.string.custom_header_name_hint)) },
+                    singleLine = true,
+                )
+                OutlinedTextField(
+                    value = value,
+                    onValueChange = { newValue -> customHeaders[index] = name to newValue },
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(end = 4.dp),
+                    label = { Text(text = stringResource(R.string.custom_header_value_hint)) },
+                    singleLine = true,
+                )
+                StyledTextButton(
+                    text = stringResource(R.string.custom_header_remove),
+                    onClick = { customHeaders.removeAt(index) },
+                )
+            }
+        }
+        StyledTextButton(
+            text = stringResource(R.string.custom_header_add),
+            onClick = { customHeaders.add("" to "") },
+        )
+    }
 }
 
 @Stable
