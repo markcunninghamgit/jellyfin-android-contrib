@@ -12,12 +12,15 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.CircularProgressIndicator
 import androidx.compose.material.ExperimentalMaterialApi
 import androidx.compose.material.Icon
@@ -28,6 +31,7 @@ import androidx.compose.material.OutlinedTextField
 import androidx.compose.material.Text
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
@@ -270,36 +274,49 @@ private fun ServerUrlField(
 private fun CustomHeadersEditor(
     customHeaders: SnapshotStateList<Pair<String, String>>,
 ) {
-    Column {
+    Column(modifier = Modifier.fillMaxWidth()) {
         Text(
             text = stringResource(R.string.custom_http_headers_title),
             modifier = Modifier.padding(bottom = 4.dp),
             style = MaterialTheme.typography.subtitle1,
         )
-        customHeaders.forEachIndexed { index, (name, value) ->
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                OutlinedTextField(
-                    value = name,
-                    onValueChange = { newValue -> customHeaders[index] = newValue to value },
-                    modifier = Modifier
-                        .weight(1f)
-                        .padding(end = 4.dp),
-                    label = { Text(text = stringResource(R.string.custom_header_name_hint)) },
-                    singleLine = true,
-                )
-                OutlinedTextField(
-                    value = value,
-                    onValueChange = { newValue -> customHeaders[index] = name to newValue },
-                    modifier = Modifier
-                        .weight(1f)
-                        .padding(end = 4.dp),
-                    label = { Text(text = stringResource(R.string.custom_header_value_hint)) },
-                    singleLine = true,
-                )
-                StyledTextButton(
-                    text = stringResource(R.string.custom_header_remove),
-                    onClick = { customHeaders.removeAt(index) },
-                )
+        // Bounded, scrollable list so many headers (or long values) never push
+        // the rest of the connect screen off the display
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(max = 240.dp)
+                .verticalScroll(rememberScrollState()),
+        ) {
+            customHeaders.forEachIndexed { index, (name, value) ->
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        OutlinedTextField(
+                            value = name,
+                            onValueChange = { newValue -> customHeaders[index] = newValue to value },
+                            modifier = Modifier
+                                .weight(1f)
+                                .padding(end = 8.dp),
+                            label = { Text(text = stringResource(R.string.custom_header_name_hint)) },
+                            singleLine = true,
+                        )
+                        IconButton(onClick = { customHeaders.removeAt(index) }) {
+                            Icon(
+                                imageVector = Icons.Outlined.Delete,
+                                contentDescription = stringResource(R.string.custom_header_remove),
+                            )
+                        }
+                    }
+                    OutlinedTextField(
+                        value = value,
+                        onValueChange = { newValue -> customHeaders[index] = name to newValue },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(bottom = 8.dp),
+                        label = { Text(text = stringResource(R.string.custom_header_value_hint)) },
+                        singleLine = true,
+                    )
+                }
             }
         }
         StyledTextButton(
