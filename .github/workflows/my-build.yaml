@@ -1,11 +1,15 @@
 name: My / Build
 
-# Personal fork build: on every push to my-build, assemble debug and release
-# APKs (all flavors) and attach them as workflow artifacts. Deliberately does
-# NOT deploy anywhere (no repo.jellyfin.org rsync, no GitHub Release, no
-# store). Release APKs are signed only when the KEYSTORE / KEYSTORE_PASSWORD
-# / KEY_ALIAS / KEY_PASSWORD secrets are present; otherwise they are unsigned
-# (sign afterwards with apksigner if needed). Debug APKs are always installable.
+# Personal fork build: on every push to my-build, assemble signed debug and
+# release APKs (all flavors) and publish them as a GitHub Release (plus
+# workflow artifacts). Signing secrets live in the "my-build-env" GitHub
+# environment (branch-restricted to my-build): KEYSTORE (base64 .jks),
+# KEYSTORE_PASSWORD, KEY_ALIAS, KEY_PASSWORD. The build FAILS if any signing
+# secret is missing - unsigned release APKs are never produced.
+#
+# Gradle receives the signing config via -P properties (keystore.file etc.,
+# see the signingConfigs block in app/build.gradle.kts); environment
+# variables alone are not picked up there.
 
 on:
   push:
@@ -14,12 +18,13 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write # required to create the GitHub Release
 
 jobs:
   build:
-    name: Build
+    name: Build signed APKs + release
     runs-on: ubuntu-26.04
+    environment: my-build-env
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -33,44 +38,39 @@ jobs:
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@9c971963bec38e04b3d30dcc455b5382be2fdbfb # v6.3.0
 
-      - name: Decode keystore (only when signing secrets are configured)
+      - name: Decode keystore
         env:
           KEYSTORE: ${{ secrets.KEYSTORE }}
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
-          # The secrets context is not available in step-level if:
-          # conditionals, so the availability check happens here in the
-          # shell instead. Without all four secrets, keystore.jks is not
-          # created and the release APKs build unsigned (sign them
-          # locally with apksigner, or use the debug APKs).
-          if [ -n "$KEYSTORE" ] && [ -n "$KEYSTORE_PASSWORD" ] && [ -n "$KEY_ALIAS" ] && [ -n "$KEY_PASSWORD" ]; then
-            echo "$KEYSTORE" | base64 --decode > keystore.jks
-            echo "SIGNING_AVAILABLE=true" >> "$GITHUB_ENV"
-          else
-            echo "No signing secrets found; release APKs will be unsigned."
+          if [ -z "$KEYSTORE" ] || [ -z "$KEYSTORE_PASSWORD" ] || [ -z "$KEY_ALIAS" ] || [ -z "$KEY_PASSWORD" ]; then
+            echo "FATAL: signing secrets missing (need KEYSTORE, KEYSTORE_PASSWORD, KEY_ALIAS, KEY_PASSWORD in the my-build-env environment)." >&2
+            exit 1
           fi
+          echo "$KEYSTORE" | base64 --decode > keystore.jks
 
-      - name: Assemble APKs
+      - name: Assemble signed APKs
         env:
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
-          SIGNING_KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
-          SIGNING_KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
-        run: |
-          if [ "$SIGNING_AVAILABLE" = "true" ]; then
-            export KEYSTORE_FILE="$PWD/keystore.jks"
-          fi
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: >
           ./gradlew assembleDebug assembleRelease versionTxt
+          -Pkeystore.file=$PWD/keystore.jks
+          -Pkeystore.password=$KEYSTORE_PASSWORD
+          -Psigning.key.alias=$KEY_ALIAS
+          -Psigning.key.password=$KEY_PASSWORD
 
       - name: Prepare artifacts
         run: |
           mkdir -p build/gh-my-build/debug build/gh-my-build/release
           find app/build/outputs/apk -iname "*-debug.apk" -exec mv "{}" build/gh-my-build/debug/ \;
-          find app/build/outputs/apk -iname "*-release*.apk" -exec mv "{}" build/gh-my-build/release/ \;
+          find app/build/outputs/apk -iname "*-release.apk" -exec mv "{}" build/gh-my-build/release/ \;
           mv app/build/version.txt build/gh-my-build/release/ 2>/dev/null || true
 
-      - name: Upload debug APKs
+      - name: Upload debug APKs (workflow artifact)
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: my-build-debug-apks
@@ -78,10 +78,23 @@ jobs:
           if-no-files-found: error
           path: build/gh-my-build/debug/
 
-      - name: Upload release APKs
+      - name: Upload release APKs (workflow artifact)
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: my-build-release-apks
           retention-days: 30
           if-no-files-found: error
           path: build/gh-my-build/release/
+
+      - name: Publish GitHub Release with signed APKs
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          SHORT_SHA="$(git rev-parse --short "$GITHUB_SHA")"
+          TAG="my-build-$SHORT_SHA"
+          VERSION="$(cut -d= -f1 < build/gh-my-build/release/version.txt 2>/dev/null || true)"
+          gh release create "$TAG" \
+            --target "$GITHUB_SHA" \
+            --title "My build $SHORT_SHA" \
+            --notes "Automated build of my-build@$SHORT_SHA${VERSION:+, app version $VERSION}. Signed release APKs; debug APKs attached to the workflow run as artifacts." \
+            build/gh-my-build/release/*.apk
