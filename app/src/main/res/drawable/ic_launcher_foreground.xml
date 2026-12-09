@@ -16,4 +16,10 @@
                 android:type="linear" />
         </aapt:attr>
     </path>
+    <!-- Fork badge: small SyncPlay-purple dot in the bottom-right of the
+         safe zone, so this build is distinguishable from the official
+         app in the launcher while the logo itself stays untouched. -->
+    <path
+        android:fillColor="#6D4AFF"
+        android:pathData="M660 700 a40 40 0 1 0 80 0 a40 40 0 1 0 -80 0 z" />
 </vector>

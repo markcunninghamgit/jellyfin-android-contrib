@@ -1,0 +1,112 @@
+name: My / Build
+
+# Personal fork build: on every push to my-build, assemble signed debug and
+# release APKs (proprietary flavor only - includes native Chromecast/Google
+# Cast support via play-services-cast, which the libre flavor omits) and
+# publish them as a GitHub Release (plus workflow artifacts).
+#
+# The app version is passed explicitly as -Pjellyfin.version=2.7.3-dev
+# (read by buildSrc VersionUtils.getVersionName): without it the fallback
+# 0.0.0-dev.1 would be used, which misrepresents the fork. 2.7.3 is the
+# closest upstream jellyfin-android release to this fork's divergence point
+# (merge-base 1b07b1ce, 2026-11-28: all v2.7.3 fixes are patch-equivalent in
+# the forked master, plus 170 unreleased master commits) - hence the -dev
+# suffix.
+#
+# Signing secrets live in the "my-build-env" GitHub environment
+# (branch-restricted to my-build): KEYSTORE (base64 .jks),
+# KEYSTORE_PASSWORD, KEY_ALIAS, KEY_PASSWORD. The build FAILS if any signing
+# secret is missing - unsigned release APKs are never produced.
+#
+# Gradle receives the signing config via -P properties (keystore.file etc.,
+# see the signingConfigs block in app/build.gradle.kts); environment
+# variables alone are not picked up there.
+
+on:
+  push:
+    branches:
+      - my-build
+  workflow_dispatch:
+
+permissions:
+  contents: write # required to create the GitHub Release
+
+jobs:
+  build:
+    name: Build signed APKs + release
+    runs-on: ubuntu-26.04
+    environment: my-build-env
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Setup Java
+        uses: actions/setup-java@de7274f081f381c8f8158605e0321c36c376e2e6 # v6.0.1
+        with:
+          distribution: temurin
+          java-version-file: .tools-versions
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@9c971963bec38e04b3d30dcc455b5382be2fdbfb # v6.3.0
+
+      - name: Decode keystore
+        env:
+          KEYSTORE: ${{ secrets.KEYSTORE }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          if [ -z "$KEYSTORE" ] || [ -z "$KEYSTORE_PASSWORD" ] || [ -z "$KEY_ALIAS" ] || [ -z "$KEY_PASSWORD" ]; then
+            echo "FATAL: signing secrets missing (need KEYSTORE, KEYSTORE_PASSWORD, KEY_ALIAS, KEY_PASSWORD in the my-build-env environment)." >&2
+            exit 1
+          fi
+          echo "$KEYSTORE" | base64 --decode > keystore.jks
+
+      - name: Assemble signed APKs
+        env:
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: >
+          ./gradlew assembleProprietaryDebug assembleProprietaryRelease versionTxt
+          -Pjellyfin.version=2.7.3-dev
+          -Pkeystore.file=$PWD/keystore.jks
+          -Pkeystore.password=$KEYSTORE_PASSWORD
+          -Psigning.key.alias=$KEY_ALIAS
+          -Psigning.key.password=$KEY_PASSWORD
+
+      - name: Prepare artifacts
+        run: |
+          mkdir -p build/gh-my-build/debug build/gh-my-build/release
+          find app/build/outputs/apk/proprietary -iname "*-proprietary-debug.apk" -exec mv "{}" build/gh-my-build/debug/ \;
+          find app/build/outputs/apk/proprietary -iname "*-proprietary-release.apk" -exec mv "{}" build/gh-my-build/release/ \;
+          mv app/build/version.txt build/gh-my-build/release/ 2>/dev/null || true
+
+      - name: Upload debug APKs (workflow artifact)
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: my-build-debug-apks
+          retention-days: 30
+          if-no-files-found: error
+          path: build/gh-my-build/debug/
+
+      - name: Upload release APKs (workflow artifact)
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: my-build-release-apks
+          retention-days: 30
+          if-no-files-found: error
+          path: build/gh-my-build/release/
+
+      - name: Publish GitHub Release with signed APKs
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          SHORT_SHA="$(git rev-parse --short "$GITHUB_SHA")"
+          TAG="my-build-$SHORT_SHA"
+          VERSION="$(cut -d= -f1 < build/gh-my-build/release/version.txt 2>/dev/null || true)"
+          gh release create "$TAG" \
+            --target "$GITHUB_SHA" \
+            --title "My build $SHORT_SHA" \
+            --notes "Automated build of my-build@$SHORT_SHA${VERSION:+, app version $VERSION}. Signed release APKs; debug APKs attached to the workflow run as artifacts." \
+            build/gh-my-build/release/*.apk

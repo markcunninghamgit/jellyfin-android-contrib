@@ -31,6 +31,11 @@ android {
     compileSdk = libs.versions.android.compileSdk.get().toInt()
 
     defaultConfig {
+        // Fork identity: install alongside the official Jellyfin app instead
+        // of replacing it. Code keeps the upstream namespace; only the
+        // installed package id (and the ${applicationId} manifest
+        // placeholders, e.g. the image provider authority) change.
+        applicationId = "org.jellyfin.mobile.mc"
         minSdk = libs.versions.android.minSdk.get().toInt()
         targetSdk = libs.versions.android.targetSdk.get().toInt()
         versionName = project.getVersionName()

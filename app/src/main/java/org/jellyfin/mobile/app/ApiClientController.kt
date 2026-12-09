@@ -90,8 +90,13 @@ class ApiClientController(
     private fun configureApiClientUser(userId: UUID, accessToken: String) {
         apiClient.update(
             accessToken = accessToken,
-            // Append user id to device id to ensure uniqueness across sessions
-            deviceInfo = baseDeviceInfo.copy(id = baseDeviceInfo.id + userId),
+            // Derive a per-user device id that is a well-formed UUID: the
+            // server parses device ids as GUIDs on the websocket auth path
+            // but uses the raw string on REST, so a malformed id (e.g. the
+            // base id with the user UUID appended verbatim) makes one device
+            // resolve to two different sessions, and SyncPlay updates sent
+            // over the websocket never reach the session that joined.
+            deviceInfo = baseDeviceInfo.copy(id = userDeviceId(userId)),
         )
     }
 
@@ -102,13 +107,16 @@ class ApiClientController(
         )
     }
 
+    private fun userDeviceId(userId: UUID): String =
+        UUID.nameUUIDFromBytes((baseDeviceInfo.id + userId.toString()).toByteArray()).toString()
+
     fun getApiClient(server: Long, user: Long): ApiClient {
         val serverUser = userDao.getServerUser(server, user) ?: error("Invalid server user combination (server=$server, user=$user)")
 
         return jellyfin.createApi(
             baseUrl = serverUser.server.hostname,
             accessToken = serverUser.user.accessToken,
-            deviceInfo = baseDeviceInfo.copy(id = baseDeviceInfo.id + serverUser.user.userId),
+            deviceInfo = baseDeviceInfo.copy(id = userDeviceId(serverUser.user.userId)),
         )
     }
 }
