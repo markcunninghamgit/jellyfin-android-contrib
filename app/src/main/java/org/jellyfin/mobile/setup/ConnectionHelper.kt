@@ -17,6 +17,9 @@ import org.jellyfin.sdk.discovery.RecommendedServerInfo
 import org.jellyfin.sdk.discovery.RecommendedServerInfoScore
 import org.jellyfin.sdk.model.api.ServerDiscoveryInfo
 import timber.log.Timber
+import java.io.IOException
+
+private const val HTTP_FORBIDDEN = 403
 
 class ConnectionHelper(
     private val context: Context,
@@ -60,7 +63,9 @@ class ConnectionHelper(
      * Check whether any [candidates] was rejected by Cloudflare Access: either a redirect to
      * the Access login page, or a 403 carrying a `www-authenticate: Cloudflare-Access` header.
      */
-    private suspend fun isCloudflareAccessRejection(candidates: Collection<String>): Boolean = withContext(Dispatchers.IO) {
+    private suspend fun isCloudflareAccessRejection(
+        candidates: Collection<String>,
+    ): Boolean = withContext(Dispatchers.IO) {
         candidates.any { candidate -> isCloudflareAccessRejection(candidate) }
     }
 
@@ -71,7 +76,7 @@ class ConnectionHelper(
             val request = Request.Builder().url(httpUrl).build()
             val client = okHttpClient.newBuilder().followRedirects(false).build()
             client.newCall(request).execute().use { response ->
-                if (response.code == 403 &&
+                if (response.code == HTTP_FORBIDDEN &&
                     response.header("www-authenticate")?.contains("cloudflare-access", ignoreCase = true) == true
                 ) {
                     return true
@@ -82,7 +87,7 @@ class ConnectionHelper(
                         redirectUrl.encodedPath.startsWith("/cdn-cgi/access/login")
                 } ?: location.startsWith("/cdn-cgi/access/login")
             }
-        } catch (e: Exception) {
+        } catch (e: IOException) {
             Timber.e(e, "Cloudflare Access rejection check failed for %s", httpUrl.host)
             false
         }

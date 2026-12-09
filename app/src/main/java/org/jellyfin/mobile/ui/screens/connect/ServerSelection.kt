@@ -22,7 +22,6 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.CircularProgressIndicator
-import androidx.compose.material.ContentAlpha
 import androidx.compose.material.ExperimentalMaterialApi
 import androidx.compose.material.Icon
 import androidx.compose.material.IconButton
@@ -294,7 +293,7 @@ private fun CustomHeadersEditor(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(bottom = 8.dp),
-            color = MaterialTheme.colors.onSurface.copy(alpha = ContentAlpha.medium),
+            color = MaterialTheme.colors.onSurface.copy(alpha = 0.6f),
             style = MaterialTheme.typography.caption,
         )
         Column(

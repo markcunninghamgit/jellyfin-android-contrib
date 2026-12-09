@@ -12,6 +12,7 @@ import okhttp3.Request
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import org.jellyfin.mobile.app.AppPreferences
 import timber.log.Timber
+import java.io.IOException
 import java.util.concurrent.TimeUnit
 
 /**
@@ -87,15 +88,19 @@ class CloudflareAccessManager(
 
         val response = try {
             exchangeClient.newCall(request).execute()
-        } catch (e: Exception) {
+        } catch (e: IOException) {
             Timber.e(e, "Cloudflare Access token exchange request failed")
             return CloudflareAccessOutcome.NetworkError
         }
 
         response.use {
-            if (it.code == 401 || it.code == 403) {
+            if (it.code == HTTP_UNAUTHORIZED || it.code == HTTP_FORBIDDEN) {
                 // Token invalid, expired, disabled, or not authorized for this application.
-                Timber.e("Cloudflare Access rejected the service token with HTTP %d; check the service token values and the Access policy", it.code)
+                Timber.e(
+                    "Cloudflare Access rejected the service token with HTTP %d; " +
+                        "check the service token values and the Access policy",
+                    it.code,
+                )
                 return CloudflareAccessOutcome.InvalidCredentials(it.code)
             }
 
@@ -107,7 +112,8 @@ class CloudflareAccessManager(
                 // policy looks like. Native traffic still works, but the WebView cannot
                 // authenticate against a Bypass action.
                 Timber.e(
-                    "Cloudflare Access responded with HTTP %d but did not issue a %s cookie; the Access policy action is likely Bypass, which never issues a session cookie",
+                    "Cloudflare Access responded with HTTP %d but did not issue a %s cookie; " +
+                        "the Access policy action is likely Bypass, which never issues a session cookie",
                     it.code,
                     COOKIE_NAME,
                 )
@@ -137,7 +143,11 @@ class CloudflareAccessManager(
         if (segments.size != JWT_SEGMENTS) return 0
 
         return try {
-            val payload = String(Base64.decode(segments[1], Base64.URL_SAFE or Base64.NO_PADDING or Base64.NO_WRAP), Charsets.UTF_8)
+            val decodedPayload = Base64.decode(
+                segments[1],
+                Base64.URL_SAFE or Base64.NO_PADDING or Base64.NO_WRAP,
+            )
+            val payload = String(decodedPayload, Charsets.UTF_8)
             val expSeconds = Json.parseToJsonElement(payload).jsonObject["exp"]?.jsonPrimitive?.content?.toLongOrNull()
             TimeUnit.SECONDS.toMillis(expSeconds ?: 0)
         } catch (e: Exception) {
@@ -149,6 +159,8 @@ class CloudflareAccessManager(
     private companion object {
         const val CLIENT_ID_HEADER = "CF-Access-Client-Id"
         const val CLIENT_SECRET_HEADER = "CF-Access-Client-Secret"
+        const val HTTP_UNAUTHORIZED = 401
+        const val HTTP_FORBIDDEN = 403
         const val COOKIE_NAME = "CF_Authorization"
         const val JWT_SEGMENTS = 3
         // TimeUnit.MINUTES.toMillis is not a compile-time constant; 5 min in ms.
