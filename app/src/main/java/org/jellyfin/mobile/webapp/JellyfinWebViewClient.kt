@@ -37,19 +37,35 @@ abstract class JellyfinWebViewClient(
     private val mainViewModel: MainViewModel,
 ) : WebViewClientCompat() {
 
+    private companion object {
+        const val CF_ACCESS_CLIENT_ID_HEADER = "CF-Access-Client-Id"
+        const val CF_ACCESS_CLIENT_SECRET_HEADER = "CF-Access-Client-Secret"
+    }
+
     abstract fun onConnectedToWebapp()
 
     abstract fun onErrorReceived()
 
     /**
-     * Called when the WebView is redirected to the Cloudflare Access login page, i.e. the
-     * session is not authenticated against the Access policy in front of the server.
+     * True when the user configured Cloudflare Access service-token headers for this server.
+     * Only then is an Access login redirect a failure of that flow; without service tokens the
+     * login page is the user's ordinary (interactive) way to authenticate and must not be
+     * intercepted.
+     */
+    private val usesCloudflareServiceToken = server.customHeaders.keys.any {
+        it.equals(CF_ACCESS_CLIENT_ID_HEADER, ignoreCase = true) ||
+            it.equals(CF_ACCESS_CLIENT_SECRET_HEADER, ignoreCase = true)
+    }
+
+    /**
+     * Called when the WebView is redirected to the Cloudflare Access login page while the
+     * service-token flow is configured, i.e. that flow failed to authenticate the session.
      */
     abstract fun onCloudflareAccessRedirect()
 
     override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
         val url = request.url
-        if (request.isForMainFrame && isCloudflareAccessLoginUrl(url)) {
+        if (usesCloudflareServiceToken && request.isForMainFrame && isCloudflareAccessLoginUrl(url)) {
             Timber.e("WebView redirected to the Cloudflare Access login page: %s", url.host)
             onCloudflareAccessRedirect()
             return true

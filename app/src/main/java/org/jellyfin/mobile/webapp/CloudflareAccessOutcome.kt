@@ -16,9 +16,10 @@ sealed class CloudflareAccessOutcome {
 
     /**
      * Cloudflare answered successfully (or with the expected login redirect) but did not issue
-     * a CF_Authorization cookie. Causes include a Bypass policy action and strict service token
-     * authentication, both of which never issue a browser session cookie; native traffic still
-     * authenticates with the headers, but the WebView cannot authenticate in these modes.
+     * a CF_Authorization cookie. With strict service token authentication no browser session
+     * cookie is ever issued, so native traffic still authenticates with the headers but the
+     * WebView cannot. A Bypass policy action also never issues a cookie, but it does not
+     * enforce authentication either, so the WebView should load normally in that case.
      */
     object CookieNotIssued : CloudflareAccessOutcome()
 

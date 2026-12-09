@@ -285,23 +285,24 @@ private fun CustomHeadersEditor(
             modifier = Modifier.padding(bottom = 4.dp),
             style = MaterialTheme.typography.subtitle1,
         )
-        // Any header name/value is accepted: this is a generic passthrough for arbitrary
-        // reverse proxies / WAFs. Cloudflare Access gets a setup hint below, but nothing is
-        // validated or enforced against a specific provider.
-        Text(
-            text = stringResource(R.string.custom_headers_cloudflare_guide),
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(bottom = 8.dp),
-            color = MaterialTheme.colors.onSurface.copy(alpha = 0.6f),
-            style = MaterialTheme.typography.caption,
-        )
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .heightIn(max = 240.dp)
                 .verticalScroll(rememberScrollState()),
         ) {
+            // Any header name/value is accepted: this is a generic passthrough for arbitrary
+            // reverse proxies / WAFs. Cloudflare Access gets a setup hint below, but nothing
+            // is validated or enforced against a specific provider. The hint lives inside the
+            // bounded scroll area so it can never push the connection controls off-screen.
+            Text(
+                text = stringResource(R.string.custom_headers_cloudflare_guide),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 8.dp),
+                color = MaterialTheme.colors.onSurface.copy(alpha = 0.6f),
+                style = MaterialTheme.typography.caption,
+            )
             customHeaders.forEachIndexed { index, (name, value) ->
                 Column(modifier = Modifier.fillMaxWidth()) {
                     Row(verticalAlignment = Alignment.CenterVertically) {

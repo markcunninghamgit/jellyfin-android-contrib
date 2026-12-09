@@ -125,14 +125,16 @@ class CloudflareAccessManager(
                 .firstNotNullOfOrNull { header -> COOKIE_NAME_PREFIX_REGEX.find(header)?.value }
 
             if (cookie == null) {
-                // A successful (or login-redirect) response without a session cookie: a Bypass
-                // policy action and strict service token authentication both behave this way.
-                // Native traffic still works with the headers, but the WebView cannot
-                // authenticate in these modes.
+                // A successful (or login-redirect) response without a session cookie. Strict
+                // service token authentication never issues one (the WebView then cannot
+                // authenticate, while native traffic still works with the headers); a Bypass
+                // policy also never issues one, but does not enforce authentication either,
+                // so the WebView should load normally in that case.
                 Timber.e(
                     "Cloudflare Access responded with HTTP %d but did not issue a %s cookie; " +
-                        "the Access policy action may be Bypass, or strict service token " +
-                        "authentication may be enabled, neither of which issues a session cookie",
+                        "strict service token authentication may be enabled (no browser " +
+                        "session cookie is ever issued), or the policy action may be Bypass " +
+                        "(authentication not enforced)",
                     it.code,
                     COOKIE_NAME,
                 )
