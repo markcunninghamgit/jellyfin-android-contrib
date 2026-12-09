@@ -22,6 +22,7 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.CircularProgressIndicator
+import androidx.compose.material.ContentAlpha
 import androidx.compose.material.ExperimentalMaterialApi
 import androidx.compose.material.Icon
 import androidx.compose.material.IconButton
@@ -285,8 +286,17 @@ private fun CustomHeadersEditor(
             modifier = Modifier.padding(bottom = 4.dp),
             style = MaterialTheme.typography.subtitle1,
         )
-        // Bounded, scrollable list so many headers (or long values) never push
-        // the rest of the connect screen off the display
+        // Any header name/value is accepted: this is a generic passthrough for arbitrary
+        // reverse proxies / WAFs. Cloudflare Access gets a setup hint below, but nothing is
+        // validated or enforced against a specific provider.
+        Text(
+            text = stringResource(R.string.custom_headers_cloudflare_guide),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(bottom = 8.dp),
+            color = MaterialTheme.colors.onSurface.copy(alpha = ContentAlpha.medium),
+            style = MaterialTheme.typography.caption,
+        )
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -321,7 +331,6 @@ private fun CustomHeadersEditor(
                         label = { Text(text = stringResource(R.string.custom_header_value_hint)) },
                         singleLine = true,
                     )
-                    HeaderFieldWarning(name = name, value = value)
                 }
             }
         }
@@ -331,36 +340,6 @@ private fun CustomHeadersEditor(
         )
     }
 }
-
-@Stable
-@Composable
-private fun HeaderFieldWarning(name: String, value: String) {
-    val warning = when {
-        name.equals(CF_ACCESS_CLIENT_ID_HEADER, ignoreCase = true) &&
-            value.isNotBlank() && !value.trim().endsWith(".access") ->
-            stringResource(R.string.custom_header_warning_client_id)
-        name.equals(CF_ACCESS_CLIENT_SECRET_HEADER, ignoreCase = true) &&
-            value.isNotBlank() && !value.trim().matches(CF_ACCESS_CLIENT_SECRET_REGEX) &&
-            !value.trim().startsWith(CF_ACCESS_CLIENT_SECRET_PREFIX) ->
-            stringResource(R.string.custom_header_warning_client_secret)
-        else -> null
-    }
-    if (warning != null) {
-        Text(
-            text = warning,
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(bottom = 8.dp),
-            color = MaterialTheme.colors.error,
-            style = MaterialTheme.typography.caption,
-        )
-    }
-}
-
-private const val CF_ACCESS_CLIENT_ID_HEADER = "CF-Access-Client-Id"
-private const val CF_ACCESS_CLIENT_SECRET_HEADER = "CF-Access-Client-Secret"
-private const val CF_ACCESS_CLIENT_SECRET_PREFIX = "cfast_"
-private val CF_ACCESS_CLIENT_SECRET_REGEX = Regex("[0-9a-fA-F]{64}")
 
 @Stable
 @Composable

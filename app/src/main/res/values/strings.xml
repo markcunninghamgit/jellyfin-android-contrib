@@ -25,8 +25,7 @@
     <string name="custom_header_value_hint">Header value</string>
     <string name="custom_header_add">Add header</string>
     <string name="custom_header_remove">Remove</string>
-    <string name="custom_header_warning_client_id">Cloudflare Access Client IDs end with “.access” — double-check this value.</string>
-    <string name="custom_header_warning_client_secret">This does not look like a Cloudflare Access secret (64 hexadecimal characters or starting with “cfast_”).</string>
+    <string name="custom_headers_cloudflare_guide">Any headers you add are sent to the server as-is, for any reverse proxy or WAF. For Cloudflare Access (Zero Trust), add CF-Access-Client-Id (the value ends in .access) and CF-Access-Client-Secret, and set the Access policy action to Service Auth.</string>
     <string name="connection_error_cloudflare_access">This server is behind Cloudflare Access and rejected the request. Check the service token headers in Advanced settings.</string>
     <string name="webview_error_cloudflare_access_title">Cloudflare Access error</string>
     <string name="webview_error_cloudflare_access">Cloudflare Access did not accept this device. Check the CF-Access-Client-Id and CF-Access-Client-Secret headers (the Client ID ends in .access) and that the Access policy uses the Service Auth action.</string>
