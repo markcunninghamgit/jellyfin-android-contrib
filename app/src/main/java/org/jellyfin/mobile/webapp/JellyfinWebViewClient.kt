@@ -1,5 +1,6 @@
 package org.jellyfin.mobile.webapp
 
+import android.net.Uri
 import android.net.http.SslError
 import android.webkit.SslErrorHandler
 import android.webkit.WebResourceRequest
@@ -39,6 +40,28 @@ abstract class JellyfinWebViewClient(
     abstract fun onConnectedToWebapp()
 
     abstract fun onErrorReceived()
+
+    /**
+     * Called when the WebView is redirected to the Cloudflare Access login page, i.e. the
+     * session is not authenticated against the Access policy in front of the server.
+     */
+    abstract fun onCloudflareAccessRedirect()
+
+    override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
+        val url = request.url
+        if (request.isForMainFrame && isCloudflareAccessLoginUrl(url)) {
+            Timber.e("WebView redirected to the Cloudflare Access login page: %s", url.host)
+            onCloudflareAccessRedirect()
+            return true
+        }
+        return super.shouldOverrideUrlLoading(view, request)
+    }
+
+    private fun isCloudflareAccessLoginUrl(url: Uri): Boolean {
+        val host = url.host?.lowercase(Locale.ROOT) ?: return false
+        val path = url.path.orEmpty()
+        return host.endsWith(".cloudflareaccess.com") || path.startsWith("/cdn-cgi/access/login")
+    }
 
     override fun shouldInterceptRequest(webView: WebView, request: WebResourceRequest): WebResourceResponse? {
         val url = request.url

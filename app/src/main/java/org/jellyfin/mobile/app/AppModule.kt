@@ -102,7 +102,7 @@ val applicationModule = module {
     fragment { PlayerFragment() }
 
     // Connection helper
-    single { ConnectionHelper(get(), get(), get()) }
+    single { ConnectionHelper(get(), get(), get(), get()) }
 
     // Media player helpers
     single { MediaSourceResolver(get()) }

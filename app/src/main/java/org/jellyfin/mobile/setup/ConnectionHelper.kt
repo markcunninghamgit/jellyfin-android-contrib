@@ -6,6 +6,8 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.withContext
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import okhttp3.OkHttpClient
+import okhttp3.Request
 import org.jellyfin.mobile.R
 import org.jellyfin.mobile.app.ServerHeadersManager
 import org.jellyfin.mobile.ui.state.CheckUrlState
@@ -20,6 +22,7 @@ class ConnectionHelper(
     private val context: Context,
     private val jellyfin: Jellyfin,
     private val serverHeadersManager: ServerHeadersManager,
+    private val okHttpClient: OkHttpClient,
 ) {
     @Suppress("LongMethod")
     suspend fun checkServerUrl(enteredUrl: String, customHeaders: Map<String, String> = emptyMap()): CheckUrlState {
@@ -39,9 +42,49 @@ class ConnectionHelper(
         serverHeadersManager.setPendingHeaders(candidateHosts, customHeaders)
 
         try {
-            return probeServerUrl(candidates)
+            val state = probeServerUrl(candidates)
+            // When no server was reachable at all, check whether the candidates were rejected
+            // by Cloudflare Access specifically, so the user gets a targeted error instead of
+            // the generic network message. The pending headers are still registered at this
+            // point, so the probe request carries the user's service token headers.
+            if (state is CheckUrlState.Error && isCloudflareAccessRejection(candidates)) {
+                return CheckUrlState.Error(context.getString(R.string.connection_error_cloudflare_access))
+            }
+            return state
         } finally {
             serverHeadersManager.clearPendingHeaders(candidateHosts)
+        }
+    }
+
+    /**
+     * Check whether any [candidates] was rejected by Cloudflare Access: either a redirect to
+     * the Access login page, or a 403 carrying a `www-authenticate: Cloudflare-Access` header.
+     */
+    private suspend fun isCloudflareAccessRejection(candidates: Collection<String>): Boolean = withContext(Dispatchers.IO) {
+        candidates.any { candidate -> isCloudflareAccessRejection(candidate) }
+    }
+
+    private fun isCloudflareAccessRejection(url: String): Boolean {
+        val httpUrl = url.toHttpUrlOrNull() ?: return false
+        return try {
+            // Do not follow redirects: the Access login redirect itself is the signal.
+            val request = Request.Builder().url(httpUrl).build()
+            val client = okHttpClient.newBuilder().followRedirects(false).build()
+            client.newCall(request).execute().use { response ->
+                if (response.code == 403 &&
+                    response.header("www-authenticate")?.contains("cloudflare-access", ignoreCase = true) == true
+                ) {
+                    return true
+                }
+                val location = response.header("location").orEmpty()
+                location.toHttpUrlOrNull()?.let { redirectUrl ->
+                    redirectUrl.host.endsWith(".cloudflareaccess.com") ||
+                        redirectUrl.encodedPath.startsWith("/cdn-cgi/access/login")
+                } ?: location.startsWith("/cdn-cgi/access/login")
+            }
+        } catch (e: Exception) {
+            Timber.e(e, "Cloudflare Access rejection check failed for %s", httpUrl.host)
+            false
         }
     }
 

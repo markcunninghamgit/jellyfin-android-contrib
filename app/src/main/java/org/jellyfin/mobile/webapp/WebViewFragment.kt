@@ -63,6 +63,7 @@ class WebViewFragment : Fragment(), BackPressInterceptor, JellyfinWebChromeClien
     lateinit var server: ServerEntity
         private set
     private var connected = false
+    private var cloudflareAccessFailure: String? = null
     private val timeoutRunnable = Runnable {
         handleError()
     }
@@ -110,6 +111,10 @@ class WebViewFragment : Fragment(), BackPressInterceptor, JellyfinWebChromeClien
             override fun onErrorReceived() {
                 handleError()
             }
+
+            override fun onCloudflareAccessRedirect() {
+                handleCloudflareAccessError()
+            }
         }
         externalPlayer = ExternalPlayer(requireContext(), this, requireActivity().activityResultRegistry)
     }
@@ -154,10 +159,7 @@ class WebViewFragment : Fragment(), BackPressInterceptor, JellyfinWebChromeClien
         // Setup WebView. When the server sits behind Cloudflare Access, make sure a valid
         // CF_Authorization session cookie is present before loading the web app, so the
         // WebView session is authenticated like a regular browser session.
-        lifecycleScope.launch {
-            cloudflareAccessManager.ensureAccessCookie(server.hostname, server.customHeaders)
-            webView.initialize()
-        }
+        setupWebViewWithAccessCookie()
 
         webViewBinding!!.useDifferentServerButton.setOnClickListener {
             webView.removeCallbacks(timeoutRunnable)
@@ -263,6 +265,59 @@ class WebViewFragment : Fragment(), BackPressInterceptor, JellyfinWebChromeClien
     private fun handleError() {
         connected = false
         onSelectServer(error = true)
+    }
+
+    private fun setupWebViewWithAccessCookie() {
+        val webViewBinding = webViewBinding ?: return
+        val webView = webViewBinding.webView
+        lifecycleScope.launch {
+            val outcome = cloudflareAccessManager.ensureAccessCookie(server.hostname, server.customHeaders)
+            cloudflareAccessFailure = when (outcome) {
+                is CloudflareAccessOutcome.InvalidCredentials ->
+                    getString(R.string.cloudflare_access_error_invalid_credentials, outcome.httpCode)
+                CloudflareAccessOutcome.CookieNotIssued ->
+                    getString(R.string.cloudflare_access_error_cookie_not_issued)
+                CloudflareAccessOutcome.NetworkError ->
+                    getString(R.string.cloudflare_access_error_network)
+                CloudflareAccessOutcome.NotConfigured, CloudflareAccessOutcome.Success -> null
+            }
+            webView.initialize()
+        }
+    }
+
+    /**
+     * The WebView was redirected to the Cloudflare Access login page: the session is not
+     * authenticated. Stop waiting for the page-load timeout and show a targeted error
+     * (including the cookie-exchange failure reason, if any) instead of the generic one.
+     */
+    private fun handleCloudflareAccessError() {
+        val webViewBinding = webViewBinding ?: return
+        val webView = webViewBinding.webView
+        webView.removeCallbacks(timeoutRunnable)
+        webView.removeCallbacks(showLoadingContainerRunnable)
+        webView.stopLoading()
+        webViewBinding.loadingContainer.isVisible = false
+
+        val message = buildString {
+            append(getString(R.string.webview_error_cloudflare_access))
+            cloudflareAccessFailure?.let { failure ->
+                append("\n\n")
+                append(failure)
+            }
+        }
+
+        AlertDialog.Builder(requireContext())
+            .setTitle(R.string.webview_error_cloudflare_access_title)
+            .setMessage(message)
+            .setCancelable(false)
+            .setPositiveButton(R.string.button_use_different_server) { _, _ ->
+                onSelectServer()
+            }
+            .setNeutralButton(R.string.retry_button_text) { _, _ ->
+                connected = false
+                setupWebViewWithAccessCookie()
+            }
+            .show()
     }
 
     override fun onShowFileChooser(intent: Intent, filePathCallback: ValueCallback<Array<Uri>>) {

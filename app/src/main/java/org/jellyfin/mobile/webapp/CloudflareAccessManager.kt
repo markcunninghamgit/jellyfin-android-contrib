@@ -28,20 +28,28 @@ import java.util.concurrent.TimeUnit
  * persisted and injected into the WebView's [CookieManager], so the jellyfin-web session behaves
  * exactly like an authenticated browser session. Refresh happens automatically when the JWT is
  * about to expire.
+ *
+ * The exchange result is reported explicitly via [CloudflareAccessOutcome] so the caller can
+ * surface a targeted error (e.g. a Bypass policy never issuing a cookie) instead of failing
+ * into the generic connection timeout.
  */
 class CloudflareAccessManager(
     private val okHttpClient: OkHttpClient,
     private val appPreferences: AppPreferences,
 ) {
-    suspend fun ensureAccessCookie(serverUrl: String, customHeaders: Map<String, String>) {
+    /**
+     * Ensure a valid CF_Authorization cookie for [serverUrl] exists and is injected into the
+     * WebView cookie store. Never throws; failures are returned as outcomes to be surfaced.
+     */
+    suspend fun ensureAccessCookie(serverUrl: String, customHeaders: Map<String, String>): CloudflareAccessOutcome {
         val clientId = customHeaders[CLIENT_ID_HEADER]
         val clientSecret = customHeaders[CLIENT_SECRET_HEADER]
-        if (clientId == null || clientSecret == null) return
+        if (clientId == null || clientSecret == null) return CloudflareAccessOutcome.NotConfigured
 
         val host = serverUrl.toHttpUrl().host
-        if (hasValidStoredCookie(host)) return
+        if (hasValidStoredCookie(host)) return CloudflareAccessOutcome.Success
 
-        withContext(Dispatchers.IO) {
+        return withContext(Dispatchers.IO) {
             exchangeServiceTokenForCookie(serverUrl, host, clientId, clientSecret)
         }
     }
@@ -59,7 +67,12 @@ class CloudflareAccessManager(
         return valid
     }
 
-    private fun exchangeServiceTokenForCookie(serverUrl: String, host: String, clientId: String, clientSecret: String) {
+    private fun exchangeServiceTokenForCookie(
+        serverUrl: String,
+        host: String,
+        clientId: String,
+        clientSecret: String,
+    ): CloudflareAccessOutcome {
         Timber.i("Exchanging Cloudflare Access service token for a session cookie")
 
         val request = Request.Builder()
@@ -72,36 +85,45 @@ class CloudflareAccessManager(
         // CF_Authorization cookie, so redirects must not be followed for the exchange.
         val exchangeClient = okHttpClient.newBuilder().followRedirects(false).build()
 
-        val cookie = try {
-            exchangeClient.newCall(request).execute().use { response ->
-                if (!response.isSuccessful) {
-                    Timber.e("Cloudflare Access token exchange failed with HTTP %d", response.code)
-                    return
-                }
-
-                response.headers.values("Set-Cookie")
-                    .firstNotNullOfOrNull { header ->
-                        COOKIE_NAME_PREFIX_REGEX.find(header)?.value
-                    }
-            }
+        val response = try {
+            exchangeClient.newCall(request).execute()
         } catch (e: Exception) {
             Timber.e(e, "Cloudflare Access token exchange request failed")
-            return
+            return CloudflareAccessOutcome.NetworkError
         }
 
-        if (cookie == null) {
-            Timber.e("Cloudflare Access response did not contain a %s cookie", COOKIE_NAME)
-            return
+        response.use {
+            if (it.code == 401 || it.code == 403) {
+                // Token invalid, expired, disabled, or not authorized for this application.
+                Timber.e("Cloudflare Access rejected the service token with HTTP %d; check the service token values and the Access policy", it.code)
+                return CloudflareAccessOutcome.InvalidCredentials(it.code)
+            }
+
+            val cookie = it.headers.values("Set-Cookie")
+                .firstNotNullOfOrNull { header -> COOKIE_NAME_PREFIX_REGEX.find(header)?.value }
+
+            if (cookie == null) {
+                // Not an error response, but no session cookie either: this is what a Bypass
+                // policy looks like. Native traffic still works, but the WebView cannot
+                // authenticate against a Bypass action.
+                Timber.e(
+                    "Cloudflare Access responded with HTTP %d but did not issue a %s cookie; the Access policy action is likely Bypass, which never issues a session cookie",
+                    it.code,
+                    COOKIE_NAME,
+                )
+                return CloudflareAccessOutcome.CookieNotIssued
+            }
+
+            val jwt = cookie.removePrefix("$COOKIE_NAME=")
+            val expiry = parseJwtExpiry(jwt)
+
+            appPreferences.cfAccessCookie = jwt
+            appPreferences.cfAccessCookieHost = host
+            appPreferences.cfAccessCookieExpiry = expiry
+            setWebViewCookie(serverUrl = serverUrl, cookie = cookie)
+            Timber.i("Obtained Cloudflare Access session cookie, valid until %d", expiry)
         }
-
-        val jwt = cookie.removePrefix("$COOKIE_NAME=")
-        val expiry = parseJwtExpiry(jwt)
-
-        appPreferences.cfAccessCookie = jwt
-        appPreferences.cfAccessCookieHost = host
-        appPreferences.cfAccessCookieExpiry = expiry
-        setWebViewCookie(serverUrl = serverUrl, cookie = cookie)
-        Timber.i("Obtained Cloudflare Access session cookie, valid until %d", expiry)
+        return CloudflareAccessOutcome.Success
     }
 
     private fun setWebViewCookie(serverUrl: String, cookie: String) {

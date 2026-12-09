@@ -124,7 +124,12 @@ fun ServerSelection(
         externalError = false
         checkUrlState = CheckUrlState.Pending
         coroutineScope.launch {
-            val headers = customHeaders.filter { (name, _) -> name.isNotBlank() }.toMap()
+            // Trim whitespace from names and values: paste artifacts are the most common
+            // cause of silently broken header authentication on Android.
+            val headers = customHeaders
+                .map { (name, value) -> name.trim() to value.trim() }
+                .filter { (name, _) -> name.isNotBlank() }
+                .toMap()
             val state = connectionHelper.checkServerUrl(hostname, headers)
             checkUrlState = state
             if (state is CheckUrlState.Success) {
@@ -316,6 +321,7 @@ private fun CustomHeadersEditor(
                         label = { Text(text = stringResource(R.string.custom_header_value_hint)) },
                         singleLine = true,
                     )
+                    HeaderFieldWarning(name = name, value = value)
                 }
             }
         }
@@ -325,6 +331,36 @@ private fun CustomHeadersEditor(
         )
     }
 }
+
+@Stable
+@Composable
+private fun HeaderFieldWarning(name: String, value: String) {
+    val warning = when {
+        name.equals(CF_ACCESS_CLIENT_ID_HEADER, ignoreCase = true) &&
+            value.isNotBlank() && !value.trim().endsWith(".access") ->
+            stringResource(R.string.custom_header_warning_client_id)
+        name.equals(CF_ACCESS_CLIENT_SECRET_HEADER, ignoreCase = true) &&
+            value.isNotBlank() && !value.trim().matches(CF_ACCESS_CLIENT_SECRET_REGEX) &&
+            !value.trim().startsWith(CF_ACCESS_CLIENT_SECRET_PREFIX) ->
+            stringResource(R.string.custom_header_warning_client_secret)
+        else -> null
+    }
+    if (warning != null) {
+        Text(
+            text = warning,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(bottom = 8.dp),
+            color = MaterialTheme.colors.error,
+            style = MaterialTheme.typography.caption,
+        )
+    }
+}
+
+private const val CF_ACCESS_CLIENT_ID_HEADER = "CF-Access-Client-Id"
+private const val CF_ACCESS_CLIENT_SECRET_HEADER = "CF-Access-Client-Secret"
+private const val CF_ACCESS_CLIENT_SECRET_PREFIX = "cfast_"
+private val CF_ACCESS_CLIENT_SECRET_REGEX = Regex("[0-9a-fA-F]{64}")
 
 @Stable
 @Composable
