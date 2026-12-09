@@ -2,9 +2,13 @@ package org.jellyfin.mobile.setup
 
 import android.content.Context
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -18,8 +22,11 @@ import org.jellyfin.sdk.discovery.RecommendedServerInfoScore
 import org.jellyfin.sdk.model.api.ServerDiscoveryInfo
 import timber.log.Timber
 import java.io.IOException
+import java.util.concurrent.TimeUnit
 
 private const val HTTP_FORBIDDEN = 403
+private const val DIAGNOSTIC_TIMEOUT_SECONDS = 5L
+private const val DIAGNOSTIC_DEADLINE_MS = 15_000L
 
 class ConnectionHelper(
     private val context: Context,
@@ -62,19 +69,33 @@ class ConnectionHelper(
     /**
      * Check whether any [candidates] was rejected by Cloudflare Access: either a redirect to
      * the Access login page, or a 403 carrying a `www-authenticate: Cloudflare-Access` header.
+     *
+     * This diagnostic pass runs after discovery has already failed, so it must never hold the
+     * connect screen hostage: candidates are probed in parallel with short per-request
+     * timeouts under an overall deadline, regardless of Cloudflare configuration.
      */
-    private suspend fun isCloudflareAccessRejection(
-        candidates: Collection<String>,
-    ): Boolean = withContext(Dispatchers.IO) {
-        candidates.any { candidate -> isCloudflareAccessRejection(candidate) }
+    private suspend fun isCloudflareAccessRejection(candidates: Collection<String>): Boolean {
+        if (candidates.isEmpty()) return false
+        return withTimeoutOrNull(DIAGNOSTIC_DEADLINE_MS) {
+            coroutineScope {
+                candidates.map { candidate ->
+                    async(Dispatchers.IO) { isCloudflareAccessRejection(candidate) }
+                }.awaitAll().any { rejected -> rejected }
+            }
+        } ?: false
     }
 
     private fun isCloudflareAccessRejection(url: String): Boolean {
         val httpUrl = url.toHttpUrlOrNull() ?: return false
         return try {
             // Do not follow redirects: the Access login redirect itself is the signal.
+            // Short timeouts: an unreachable candidate must not delay the connect screen.
             val request = Request.Builder().url(httpUrl).build()
-            val client = okHttpClient.newBuilder().followRedirects(false).build()
+            val client = okHttpClient.newBuilder()
+                .followRedirects(false)
+                .connectTimeout(DIAGNOSTIC_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+                .readTimeout(DIAGNOSTIC_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+                .build()
             client.newCall(request).execute().use { response ->
                 if (response.code == HTTP_FORBIDDEN &&
                     response.header("www-authenticate")?.contains("cloudflare-access", ignoreCase = true) == true

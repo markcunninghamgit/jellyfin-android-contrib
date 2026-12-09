@@ -55,6 +55,16 @@ class CloudflareAccessManager(
         }
     }
 
+    /**
+     * Drop the persisted CF_Authorization cookie so the next [ensureAccessCookie] performs a
+     * fresh exchange. Used before retrying after the Access policy rejected the session.
+     */
+    fun invalidateStoredCookie() {
+        appPreferences.cfAccessCookie = null
+        appPreferences.cfAccessCookieHost = null
+        appPreferences.cfAccessCookieExpiry = 0
+    }
+
     private fun hasValidStoredCookie(host: String): Boolean {
         val cookie = appPreferences.cfAccessCookie
         val storedHost = appPreferences.cfAccessCookieHost
@@ -104,16 +114,25 @@ class CloudflareAccessManager(
                 return CloudflareAccessOutcome.InvalidCredentials(it.code)
             }
 
+            if (it.code !in HTTP_SUCCESS_MIN..HTTP_REDIRECT_MAX) {
+                // Unexpected server-side failure (e.g. 502/503 from the edge or origin): report
+                // it as such instead of misclassifying it as an Access configuration problem.
+                Timber.e("Cloudflare Access token exchange failed with unexpected HTTP %d", it.code)
+                return CloudflareAccessOutcome.ServerError(it.code)
+            }
+
             val cookie = it.headers.values("Set-Cookie")
                 .firstNotNullOfOrNull { header -> COOKIE_NAME_PREFIX_REGEX.find(header)?.value }
 
             if (cookie == null) {
-                // Not an error response, but no session cookie either: this is what a Bypass
-                // policy looks like. Native traffic still works, but the WebView cannot
-                // authenticate against a Bypass action.
+                // A successful (or login-redirect) response without a session cookie: a Bypass
+                // policy action and strict service token authentication both behave this way.
+                // Native traffic still works with the headers, but the WebView cannot
+                // authenticate in these modes.
                 Timber.e(
                     "Cloudflare Access responded with HTTP %d but did not issue a %s cookie; " +
-                        "the Access policy action is likely Bypass, which never issues a session cookie",
+                        "the Access policy action may be Bypass, or strict service token " +
+                        "authentication may be enabled, neither of which issues a session cookie",
                     it.code,
                     COOKIE_NAME,
                 )
@@ -161,6 +180,8 @@ class CloudflareAccessManager(
         const val CLIENT_SECRET_HEADER = "CF-Access-Client-Secret"
         const val HTTP_UNAUTHORIZED = 401
         const val HTTP_FORBIDDEN = 403
+        const val HTTP_SUCCESS_MIN = 200
+        const val HTTP_REDIRECT_MAX = 399
         const val COOKIE_NAME = "CF_Authorization"
         const val JWT_SEGMENTS = 3
         // TimeUnit.MINUTES.toMillis is not a compile-time constant; 5 min in ms.

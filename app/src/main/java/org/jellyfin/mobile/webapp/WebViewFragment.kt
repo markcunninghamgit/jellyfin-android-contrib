@@ -97,6 +97,8 @@ class WebViewFragment : Fragment(), BackPressInterceptor, JellyfinWebChromeClien
         ) {
             override fun onConnectedToWebapp() {
                 val webViewBinding = webViewBinding ?: return
+                // The web app loaded; any earlier cookie-exchange concern is stale now.
+                cloudflareAccessFailure = null
                 val webView = webViewBinding.webView
                 webView.removeCallbacks(timeoutRunnable)
                 webView.removeCallbacks(showLoadingContainerRunnable)
@@ -264,6 +266,12 @@ class WebViewFragment : Fragment(), BackPressInterceptor, JellyfinWebChromeClien
 
     private fun handleError() {
         connected = false
+        // If the Cloudflare Access cookie exchange already failed, surface that targeted
+        // error instead of the generic connection failure.
+        if (cloudflareAccessFailure != null) {
+            handleCloudflareAccessError()
+            return
+        }
         onSelectServer(error = true)
     }
 
@@ -277,6 +285,8 @@ class WebViewFragment : Fragment(), BackPressInterceptor, JellyfinWebChromeClien
                     getString(R.string.cloudflare_access_error_invalid_credentials, outcome.httpCode)
                 CloudflareAccessOutcome.CookieNotIssued ->
                     getString(R.string.cloudflare_access_error_cookie_not_issued)
+                is CloudflareAccessOutcome.ServerError ->
+                    getString(R.string.cloudflare_access_error_server_error, outcome.httpCode)
                 CloudflareAccessOutcome.NetworkError ->
                     getString(R.string.cloudflare_access_error_network)
                 CloudflareAccessOutcome.NotConfigured, CloudflareAccessOutcome.Success -> null
@@ -315,6 +325,9 @@ class WebViewFragment : Fragment(), BackPressInterceptor, JellyfinWebChromeClien
             }
             .setNeutralButton(R.string.retry_button_text) { _, _ ->
                 connected = false
+                // The stored cookie may be the very thing Cloudflare rejected (e.g. a session
+                // revoked before its JWT expired); drop it so the retry performs a fresh exchange.
+                cloudflareAccessManager.invalidateStoredCookie()
                 setupWebViewWithAccessCookie()
             }
             .show()
