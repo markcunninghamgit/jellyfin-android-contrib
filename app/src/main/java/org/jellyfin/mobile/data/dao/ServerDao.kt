@@ -22,4 +22,7 @@ interface ServerDao {
 
     @Query("SELECT * FROM $TABLE_NAME WHERE hostname = :hostname")
     fun getServerByHostname(hostname: String): ServerEntity?
+
+    @Query("UPDATE $TABLE_NAME SET custom_headers = :customHeaders WHERE id = :id")
+    fun updateCustomHeaders(id: Long, customHeaders: Map<String, String>)
 }

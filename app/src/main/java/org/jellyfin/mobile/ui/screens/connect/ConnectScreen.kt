@@ -41,8 +41,8 @@ fun ConnectScreen(
             LogoHeader()
             ServerSelection(
                 showExternalConnectionError = showExternalConnectionError,
-                onConnected = { hostname ->
-                    mainViewModel.switchServer(hostname)
+                onConnected = { hostname, customHeaders ->
+                    mainViewModel.switchServer(hostname, customHeaders)
                 },
             )
             StyledTextButton(

@@ -18,18 +18,23 @@ class ApiClientController(
     private val apiClient: ApiClient,
     private val serverDao: ServerDao,
     private val userDao: UserDao,
+    private val serverHeadersManager: ServerHeadersManager,
 ) {
     private val baseDeviceInfo: DeviceInfo
         get() = jellyfin.options.deviceInfo!!
 
     /**
-     * Store server with [hostname] in the database.
+     * Store server with [hostname] and [customHeaders] in the database.
      */
-    suspend fun setupServer(hostname: String) {
-        appPreferences.currentServerId = withContext(Dispatchers.IO) {
-            serverDao.getServerByHostname(hostname)?.id ?: serverDao.insert(hostname)
+    suspend fun setupServer(hostname: String, customHeaders: Map<String, String> = emptyMap()) {
+        val serverId = withContext(Dispatchers.IO) {
+            val id = serverDao.getServerByHostname(hostname)?.id ?: serverDao.insert(hostname)
+            serverDao.updateCustomHeaders(id, customHeaders)
+            id
         }
+        appPreferences.currentServerId = serverId
         apiClient.update(baseUrl = hostname)
+        serverHeadersManager.setCurrentServer(hostname, customHeaders)
     }
 
     suspend fun setupUser(serverId: Long, userId: UUID, accessToken: String) {
@@ -79,6 +84,7 @@ class ApiClientController(
 
     private fun configureApiClientServer(server: ServerEntity?) {
         apiClient.update(baseUrl = server?.hostname)
+        serverHeadersManager.setCurrentServer(server?.hostname, server?.customHeaders.orEmpty())
     }
 
     private fun configureApiClientUser(userId: UUID, accessToken: String) {

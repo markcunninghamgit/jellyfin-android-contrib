@@ -132,4 +132,28 @@ class AppPreferences(context: Context) {
     var externalPlayerApp: String
         get() = sharedPreferences.getString(Constants.PREF_EXTERNAL_PLAYER_APP, ExternalPlayerPackage.SYSTEM_DEFAULT)!!
         set(value) = sharedPreferences.edit { putString(Constants.PREF_EXTERNAL_PLAYER_APP, value) }
+
+    /**
+     * The Cloudflare Access session cookie (CF_Authorization JWT) obtained by exchanging the
+     * service-token headers of the current server, used to authenticate the WebView session.
+     */
+    var cfAccessCookie: String?
+        get() = sharedPreferences.getString(Constants.PREF_CF_ACCESS_COOKIE, null)
+        set(value) {
+            sharedPreferences.edit {
+                if (value == null) remove(Constants.PREF_CF_ACCESS_COOKIE) else putString(Constants.PREF_CF_ACCESS_COOKIE, value)
+            }
+        }
+
+    var cfAccessCookieHost: String?
+        get() = sharedPreferences.getString(Constants.PREF_CF_ACCESS_COOKIE_HOST, null)
+        set(value) {
+            sharedPreferences.edit {
+                if (value == null) remove(Constants.PREF_CF_ACCESS_COOKIE_HOST) else putString(Constants.PREF_CF_ACCESS_COOKIE_HOST, value)
+            }
+        }
+
+    var cfAccessCookieExpiry: Long
+        get() = sharedPreferences.getLong(Constants.PREF_CF_ACCESS_COOKIE_EXPIRY, 0)
+        set(value) = sharedPreferences.edit { putLong(Constants.PREF_CF_ACCESS_COOKIE_EXPIRY, value) }
 }

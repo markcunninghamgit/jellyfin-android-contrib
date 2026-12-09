@@ -56,12 +56,14 @@ class WebViewFragment : Fragment(), BackPressInterceptor, JellyfinWebChromeClien
     private lateinit var assetsPathHandler: AssetsPathHandler
     private lateinit var jellyfinWebViewClient: JellyfinWebViewClient
     private val nativePlayer: NativePlayer by inject()
+    private val cloudflareAccessManager: CloudflareAccessManager by inject()
     private lateinit var externalPlayer: ExternalPlayer
     private val mediaSegments: MediaSegments by inject()
 
     lateinit var server: ServerEntity
         private set
     private var connected = false
+    private var cloudflareAccessFailure: String? = null
     private val timeoutRunnable = Runnable {
         handleError()
     }
@@ -95,6 +97,8 @@ class WebViewFragment : Fragment(), BackPressInterceptor, JellyfinWebChromeClien
         ) {
             override fun onConnectedToWebapp() {
                 val webViewBinding = webViewBinding ?: return
+                // The web app loaded; any earlier cookie-exchange concern is stale now.
+                cloudflareAccessFailure = null
                 val webView = webViewBinding.webView
                 webView.removeCallbacks(timeoutRunnable)
                 webView.removeCallbacks(showLoadingContainerRunnable)
@@ -108,6 +112,10 @@ class WebViewFragment : Fragment(), BackPressInterceptor, JellyfinWebChromeClien
 
             override fun onErrorReceived() {
                 handleError()
+            }
+
+            override fun onCloudflareAccessRedirect() {
+                handleCloudflareAccessError()
             }
         }
         externalPlayer = ExternalPlayer(requireContext(), this, requireActivity().activityResultRegistry)
@@ -150,8 +158,10 @@ class WebViewFragment : Fragment(), BackPressInterceptor, JellyfinWebChromeClien
             }
         }
 
-        // Setup WebView
-        webView.initialize()
+        // Setup WebView. When the server sits behind Cloudflare Access, make sure a valid
+        // CF_Authorization session cookie is present before loading the web app, so the
+        // WebView session is authenticated like a regular browser session.
+        setupWebViewWithAccessCookie()
 
         webViewBinding!!.useDifferentServerButton.setOnClickListener {
             webView.removeCallbacks(timeoutRunnable)
@@ -256,7 +266,71 @@ class WebViewFragment : Fragment(), BackPressInterceptor, JellyfinWebChromeClien
 
     private fun handleError() {
         connected = false
+        // If the Cloudflare Access cookie exchange already failed, surface that targeted
+        // error instead of the generic connection failure.
+        if (cloudflareAccessFailure != null) {
+            handleCloudflareAccessError()
+            return
+        }
         onSelectServer(error = true)
+    }
+
+    private fun setupWebViewWithAccessCookie() {
+        val webViewBinding = webViewBinding ?: return
+        val webView = webViewBinding.webView
+        lifecycleScope.launch {
+            val outcome = cloudflareAccessManager.ensureAccessCookie(server.hostname, server.customHeaders)
+            cloudflareAccessFailure = when (outcome) {
+                is CloudflareAccessOutcome.InvalidCredentials ->
+                    getString(R.string.cloudflare_access_error_invalid_credentials, outcome.httpCode)
+                CloudflareAccessOutcome.CookieNotIssued ->
+                    getString(R.string.cloudflare_access_error_cookie_not_issued)
+                is CloudflareAccessOutcome.ServerError ->
+                    getString(R.string.cloudflare_access_error_server_error, outcome.httpCode)
+                CloudflareAccessOutcome.NetworkError ->
+                    getString(R.string.cloudflare_access_error_network)
+                CloudflareAccessOutcome.NotConfigured, CloudflareAccessOutcome.Success -> null
+            }
+            webView.initialize()
+        }
+    }
+
+    /**
+     * The WebView was redirected to the Cloudflare Access login page: the session is not
+     * authenticated. Stop waiting for the page-load timeout and show a targeted error
+     * (including the cookie-exchange failure reason, if any) instead of the generic one.
+     */
+    private fun handleCloudflareAccessError() {
+        val webViewBinding = webViewBinding ?: return
+        val webView = webViewBinding.webView
+        webView.removeCallbacks(timeoutRunnable)
+        webView.removeCallbacks(showLoadingContainerRunnable)
+        webView.stopLoading()
+        webViewBinding.loadingContainer.isVisible = false
+
+        val message = buildString {
+            append(getString(R.string.webview_error_cloudflare_access))
+            cloudflareAccessFailure?.let { failure ->
+                append("\n\n")
+                append(failure)
+            }
+        }
+
+        AlertDialog.Builder(requireContext())
+            .setTitle(R.string.webview_error_cloudflare_access_title)
+            .setMessage(message)
+            .setCancelable(false)
+            .setPositiveButton(R.string.button_use_different_server) { _, _ ->
+                onSelectServer()
+            }
+            .setNeutralButton(R.string.retry_button_text) { _, _ ->
+                connected = false
+                // The stored cookie may be the very thing Cloudflare rejected (e.g. a session
+                // revoked before its JWT expired); drop it so the retry performs a fresh exchange.
+                cloudflareAccessManager.invalidateStoredCookie()
+                setupWebViewWithAccessCookie()
+            }
+            .show()
     }
 
     override fun onShowFileChooser(intent: Intent, filePathCallback: ValueCallback<Array<Uri>>) {
